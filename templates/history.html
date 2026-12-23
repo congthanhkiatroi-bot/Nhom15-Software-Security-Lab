@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Experiment History{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Experiment History</h1>
+  <div class="badgebar">
+    <a class="btn" href="{{ url_for('history_export', fmt='csv', lab=lab_filter) }}">&#8681; Export CSV</a>
+    <a class="btn" href="{{ url_for('history_export', fmt='json', lab=lab_filter) }}">&#8681; Export JSON</a>
+  </div>
+</div>
+
+<div class="card">
+  <p class="note">Every row below was written by a real <b>Run Demo</b> click in one of the 6 labs
+     (see <span class="mono">modules/db.py</span>). Use this page to pull numbers into the report
+     instead of re-typing them by hand.</p>
+  <form method="post" action="{{ url_for('history_clear') }}" onsubmit="return confirm('Xoa toan bo lich su da chon?');">
+    <input type="hidden" name="lab" value="{{ lab_filter or '' }}">
+    <button class="btn danger" type="submit">Reset{{ ' (' ~ lab_filter ~ ')' if lab_filter else ' (all labs)' }}</button>
+  </form>
+</div>
+
+<div class="card">
+  <table class="tb">
+    <tr><th>#</th><th>Lab</th><th>Title</th><th>Inputs</th><th>Outputs</th><th>Time (UTC)</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.id }}</td>
+      <td>{{ r.lab }}</td>
+      <td>{{ r.title }}</td>
+      <td class="mono" style="max-width:260px;overflow:auto;white-space:pre-wrap">{{ r.inputs }}</td>
+      <td class="mono" style="max-width:320px;overflow:auto;white-space:pre-wrap">{{ r.outputs }}</td>
+      <td class="mono">{{ r.created_at }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="note">No experiments recorded yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

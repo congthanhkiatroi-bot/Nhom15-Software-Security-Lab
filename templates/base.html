@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Software Security Lab{% endblock %} — Group 15</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<script src="{{ url_for('static', filename='js/chart.umd.min.js') }}"></script>
+</head>
+<body>
+<nav class="sidebar">
+  <div class="brand">
+    <span class="dot"></span>
+    <div><b>SOFTWARE SECURITY LAB</b><small>GROUP 15 &middot; INFORMATION SECURITY</small></div>
+  </div>
+
+  <a class="navlink {{ 'on' if active=='home' else '' }}" href="{{ url_for('home') }}"><span class="n">#</span> Dashboard</a>
+
+  <div class="navgroup">Module 1 &middot; Password Security</div>
+  <a class="navlink {{ 'on' if active=='lab01' else '' }}" href="{{ url_for('lab01.index') }}"><span class="n">01</span> Weak Password Security</a>
+  <a class="navlink {{ 'on' if active=='lab02' else '' }}" href="{{ url_for('lab02.index') }}"><span class="n">02</span> Hashing, Salt &amp; Argon2id</a>
+
+  <div class="navgroup">Module 2 &middot; Block Cipher Modes</div>
+  <a class="navlink {{ 'on' if active=='lab03' else '' }}" href="{{ url_for('lab03.index') }}"><span class="n">03</span> Image Encryption</a>
+  <a class="navlink {{ 'on' if active=='lab04' else '' }}" href="{{ url_for('lab04.index') }}"><span class="n">04</span> CTR Nonce Reuse</a>
+
+  <div class="navgroup">Module 3 &middot; Secure Implementation</div>
+  <a class="navlink {{ 'on' if active=='lab05' else '' }}" href="{{ url_for('lab05.index') }}"><span class="n">05</span> Tampering &amp; Integrity</a>
+  <a class="navlink {{ 'on' if active=='lab06' else '' }}" href="{{ url_for('lab06.index') }}"><span class="n">06</span> Secure Data Storage</a>
+
+  <div class="navgroup">History</div>
+  <a class="navlink {{ 'on' if active=='history' else '' }}" href="{{ url_for('history') }}"><span class="n">&#8595;</span> Experiment History</a>
+</nav>
+
+<main class="main">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for category, msg in messages %}
+        <div class="flash {{ 'errbox' if category=='error' else ('warnbox' if category=='warn' else 'okbox') }}">{{ msg }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

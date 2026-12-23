@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Lab 01 - Weak Password Security{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Lab 01 &middot; Weak Password Security</h1>
+  <span class="owner">Module 1 &middot; Ngô Quang Trường</span>
+  <div class="badgebar">
+    {% if john_ok %}<span class="badge ok">john: found</span>{% else %}<span class="badge bad">john: not installed</span>{% endif %}
+    {% if wordlist_ok %}<span class="badge ok">wordlist: ready</span>{% else %}<span class="badge bad">wordlist: missing</span>{% endif %}
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Configuration</h3>
+    <form method="post">
+      <p class="note">Four password groups, same as the lecturer's lab style (weak &rarr; strong). Edit any value, then run.</p>
+      {% for key, pwd in groups %}
+        <label class="lb">{{ key.replace('_',' ') }}</label>
+        <input class="in mono" type="text" name="{{ key }}" value="{{ pwd }}">
+      {% endfor %}
+      <button class="btn run block" style="margin-top:14px" type="submit">&#9654; Run Demo (real John the Ripper)</button>
+    </form>
+    <p class="note" style="margin-top:10px">
+      Each run writes a brand-new, isolated hash file under
+      <span class="mono">data/lab01_sessions/</span> (format: <span class="mono">username:$6$salt$hash</span>,
+      the same as a real <span class="mono">/etc/shadow</span> line) and calls the real
+      <span class="mono">john</span> binary with <span class="mono">--wordlist</span>, capped at
+      20 seconds so the page never hangs. A password outside the 3,559-word dictionary is reported as
+      <b>not cracked within the time limit</b> &mdash; never faked.
+    </p>
+  </div>
+
+  <div class="col">
+    {% if not john_ok or not wordlist_ok %}
+    <div class="card"><div class="warnbox">
+      John the Ripper or its dictionary is not available on this machine, so no real cracking can run here.
+      Install it with <span class="mono">sudo apt-get install john</span> (Ubuntu/Debian/WSL) and reload this page.
+    </div></div>
+    {% endif %}
+
+    {% if result and result.available %}
+    <div class="card">
+      <h3>Result</h3>
+      <div class="badgebar" style="margin-bottom:10px">
+        {% if result.status == 'ok' %}<span class="badge ok">run status: ok</span>
+        {% elif result.status == 'timeout' %}<span class="badge warn">run status: timeout</span>
+        {% else %}<span class="badge bad">run status: tool error</span>{% endif %}
+        <span class="badge">return code: {{ result.returncode if result.returncode is not none else "—" }}</span>
+      </div>
+      {% if result.reason %}<div class="{{ 'errbox' if result.status == 'tool_error' else 'warnbox' }}">{{ result.reason }}</div>{% endif %}
+      {% if result.stderr_excerpt %}
+      <details style="margin:8px 0"><summary>stderr output (real, from the john process)</summary>
+        <pre class="hexdump">{{ result.stderr_excerpt }}</pre>
+      </details>
+      {% endif %}
+      <p class="note">
+        <b>Total run time: {{ result.elapsed_seconds }}s</b> against a {{ result.wordlist_size }}-word dictionary —
+        this is the time for the <i>whole john process</i> (all 4 groups at once), <b>not</b> the time to crack
+        any single password. The "Time" column below is measured separately, from the moment the process started
+        to the moment <span class="mono">john</span> printed that specific password as cracked.
+      </p>
+      <table class="tb">
+        <tr><th>Group</th><th>Password</th><th>Status</th><th>Time to crack this password</th></tr>
+        {% for key, pwd in groups %}
+        <tr>
+          <td>{{ key.replace('_',' ') }}</td>
+          <td class="mono">{{ pwd }}</td>
+          {% if key in result.cracked %}
+            <td><span class="badge bad">CRACKED</span></td>
+            {% if result.cracked[key].individual_time_available %}
+              <td class="mono">{{ result.cracked[key].time_seconds }}s</td>
+            {% else %}
+              <td class="mono">not captured individually</td>
+            {% endif %}
+          {% else %}
+            <td><span class="badge ok">not cracked (time limit)</span></td>
+            <td class="mono">&mdash;</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </table>
+      <canvas class="chart" id="chartLab01" height="140"></canvas>
+      <p class="note" style="margin-top:10px">Command used: <span class="mono">{{ result.command }}</span></p>
+    </div>
+    <script>
+    new Chart(document.getElementById('chartLab01'), {
+      type: 'bar',
+      data: {
+        labels: [{% for key, pwd in groups %}"{{ key }}",{% endfor %}],
+        datasets: [{
+          label: 'Time to crack this password (s) — 0 means not cracked, or time not captured individually',
+          data: [{% for key, pwd in groups %}{{ (result.cracked[key].time_seconds if (key in result.cracked and result.cracked[key].individual_time_available) else 0) }},{% endfor %}],
+          backgroundColor: [{% for key, pwd in groups %}"{{ '#F87171' if key in result.cracked else '#34D399' }}",{% endfor %}]
+        }]
+      },
+      options: { plugins:{legend:{labels:{color:'#EAF1FB'}}}, scales:{ x:{ticks:{color:'#93A4C2'}}, y:{ticks:{color:'#93A4C2'}} } }
+    });
+    </script>
+    {% endif %}
+
+    <div class="card">
+      <h3>Key concepts (inherited from the lecturer's lab)</h3>
+      <div class="note">
+        <b>/etc/passwd</b> is world-readable and holds account info only (username, UID, shell) — the <span class="mono">x</span>
+        in the password field is just a placeholder. <b>/etc/shadow</b> holds the actual salted hash
+        (<span class="mono">$6$rounds=5000$salt$hash</span> = SHA-512 crypt) and is readable only by root.
+        <b>John the Ripper</b> tries dictionary words (fast, limited to known words) before falling back to
+        brute force (slow, but exhaustive) — this Lab only runs the dictionary stage, capped in time.
+      </div>
+    </div>
+    <div class="card">
+      <h3>Limits of this method &amp; countermeasures</h3>
+      <div class="note">
+        A dictionary attack only finds passwords that are, or resemble, dictionary words — a long random
+        password (last group above) is not found within any reasonable time, which is exactly the point.
+        This says nothing about brute force eventually succeeding given unlimited time; it only shows how
+        fast <i>weak, common</i> passwords fall. Countermeasures: minimum length/complexity policy
+        (<span class="mono">pwquality.conf</span>), account lockout after repeated failures, and — most
+        importantly — a slow, memory-hard hash such as Argon2id instead of fast SHA-512 crypt (see Lab 02).
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

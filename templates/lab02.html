@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Lab 02 - Hashing, Salt & Argon2id{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Lab 02 &middot; Password Hashing, Salt &amp; Argon2id</h1>
+  <span class="owner">Module 1 &middot; Ngô Quang Trường</span>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Configuration</h3>
+    <form method="post">
+      <label class="lb">Password to hash</label>
+      <input class="in mono" type="text" name="password" value="{{ password }}">
+      <label class="lb">Password to verify against the Argon2id hash (optional)</label>
+      <input class="in mono" type="text" name="verify_password" value="{{ verify_password }}" placeholder="try the same password, or a wrong one">
+      <button class="btn run block" style="margin-top:14px" type="submit">&#9654; Run Demo</button>
+    </form>
+  </div>
+
+  <div class="col">
+    {% if result %}
+    <div class="card">
+      <h3>1. SHA-256, no salt — same input, always the same hash</h3>
+      <p class="hexdump">{{ result.plain_sha256 }}</p>
+      <p class="note">Hashed twice independently:
+        {% if result.plain_sha256_repeat_matches %}<span class="badge bad">IDENTICAL both times</span>{% else %}<span class="badge ok">differ (unexpected)</span>{% endif %}
+        — anyone who has pre-computed this exact hash (a <i>rainbow table</i>) instantly knows the password.
+      </p>
+    </div>
+
+    <div class="card">
+      <h3>2. SHA-256 + random salt — same password, different hash per user</h3>
+      <table class="tb">
+        <tr><th>&nbsp;</th><th>Salt (hex)</th><th>SHA-256(salt&#8201;&#124;&#8201;password)</th></tr>
+        <tr><td>User A</td><td class="mono">{{ result.salt_a_hex }}</td><td class="hexdump" style="max-height:60px">{{ result.salted_a }}</td></tr>
+        <tr><td>User B</td><td class="mono">{{ result.salt_b_hex }}</td><td class="hexdump" style="max-height:60px">{{ result.salted_b }}</td></tr>
+      </table>
+      <p class="note" style="margin-top:8px">
+        {% if result.salted_differ %}<span class="badge ok">Hashes differ</span>{% else %}<span class="badge bad">Hashes match (unexpected)</span>{% endif %}
+        — the salt is stored <i>alongside</i> the hash, in plain sight. It is not secret; it only guarantees
+        two equal passwords never produce the same stored hash, which defeats pre-computed rainbow tables.
+        Plain SHA-256 is still unsuitable for password storage even with salt — it is too fast (see benchmark below).
+      </p>
+    </div>
+
+    <div class="card">
+      <h3>3. Argon2id — same password hashed twice</h3>
+      <p class="hexdump">{{ result.argon_hash_1 }}</p>
+      <p class="hexdump">{{ result.argon_hash_2 }}</p>
+      <p class="note">
+        {% if result.argon_hashes_differ %}<span class="badge ok">Different strings both times</span>{% else %}<span class="badge bad">Identical (unexpected)</span>{% endif %}
+        — Argon2id generates its own random salt internally on every call to <span class="mono">hash()</span>,
+        so you never manage the salt by hand.
+        {% if result.verify_result %}
+          Verifying <span class="mono">"{{ verify_password }}"</span> against the first hash:
+          {% if result.verify_result.against_default_argon2 %}<span class="badge ok">MATCH</span>{% else %}<span class="badge bad">NO MATCH</span>{% endif %}
+        {% endif %}
+      </p>
+    </div>
+
+    <div class="card">
+      <h3>Real timing: SHA-256 vs Argon2id (why speed matters for attackers)</h3>
+      <p class="note">
+        SHA-256 is hashed <b>{{ "{:,}".format(result.sha256_iterations) }} times in a row</b> (chained:
+        each output feeds the next input) so the total is large enough to measure reliably — a single
+        SHA-256 call takes only nanoseconds, too fast to time meaningfully on its own. Each Argon2id
+        preset below is called <b>once</b> (its hash function is slow enough to measure directly).
+      </p>
+      <table class="tb">
+        <tr><th>Algorithm / config</th><th>Params</th><th>Calls</th><th>Total time</th><th>Time <i>per single hash</i> (normalized)</th></tr>
+        <tr>
+          <td>SHA-256 (chained)</td><td>—</td>
+          <td class="mono">{{ "{:,}".format(result.sha256_iterations) }}</td>
+          <td class="mono">{{ result.sha256_time_total_seconds }} s</td>
+          <td class="mono">{{ "%.9f"|format(result.sha256_time_per_hash_seconds) }} s</td>
+        </tr>
+        {% for name, run in result.argon_runs.items() %}
+        <tr>
+          <td>Argon2id — {{ name }}</td>
+          <td class="mono">t={{ run.params.time_cost }}, m={{ run.params.memory_cost }}KiB, p={{ run.params.parallelism }}</td>
+          <td class="mono">{{ run.calls }}</td>
+          <td class="mono">{{ run.time_seconds }} s</td>
+          <td class="mono">{{ run.time_per_hash_seconds }} s</td>
+        </tr>
+        {% endfor %}
+      </table>
+      <canvas class="chart" id="chartLab02" height="130"></canvas>
+      <p class="note" style="margin-top:8px">
+        The chart compares <b>time per single hash</b> for both algorithms — this is the fair, apples-to-apples
+        number (never compare SHA-256's <i>total</i> chained time directly against Argon2id's <i>single-call</i>
+        time, that would not be a like-for-like comparison). SHA-256 can be computed hundreds of millions of
+        times per second on commodity GPUs; Argon2id is deliberately slow <i>and</i> memory-hungry per single
+        call, which hurts GPU/ASIC attackers far more than it hurts a legitimate login checking one password
+        at a time.
+      </p>
+    </div>
+    <script>
+    new Chart(document.getElementById('chartLab02'), {
+      type: 'bar',
+      data: {
+        labels: ['SHA-256 (per hash)', {% for name in result.argon_runs %}"{{ name }}",{% endfor %}],
+        datasets: [{ label: 'seconds per single hash (log scale)', data: [{{ result.sha256_time_per_hash_seconds }}, {% for name, run in result.argon_runs.items() %}{{ run.time_per_hash_seconds }},{% endfor %}],
+          backgroundColor: '#22D3EE' }]
+      },
+      options: { plugins:{legend:{display:false}}, scales:{ x:{ticks:{color:'#93A4C2'}}, y:{type:'logarithmic',ticks:{color:'#93A4C2'}} } }
+    });
+    </script>
+    {% endif %}
+
+    <div class="card">
+      <h3>Why not use SHA-256 alone for password storage?</h3>
+      <div class="note">
+        SHA-256 is a general-purpose cryptographic hash: fast by design, which is exactly wrong for
+        passwords — speed is what lets an attacker try billions of guesses per second once they have a
+        stolen hash database. Salt alone does not fix this (it only stops rainbow tables, not brute force).
+        Argon2id adds a tunable, memory-hard cost: increasing <span class="mono">time_cost</span> /
+        <span class="mono">memory_cost</span> slows down every single guess, attacker and legitimate
+        server alike, which is the actual goal of a password hashing function.
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

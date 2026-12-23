@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Lab 05 - Tampering & Integrity{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Lab 05 &middot; Ciphertext Tampering, Error Propagation &amp; Integrity</h1>
+  <span class="owner">Module 3 &middot; Lê Quang Thắng</span>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Configuration</h3>
+    <form method="post" id="mainform">
+      <label class="lb">Message (kept long on purpose — multiple AES blocks, to show error propagation clearly)</label>
+      <textarea class="in mono" name="message" rows="3">{{ message }}</textarea>
+      <input type="hidden" name="key_hex" value="{{ key_hex }}">
+      <div class="row" style="gap:10px;margin-top:12px">
+        <button class="btn run" style="flex:1" name="action" value="encrypt">&#9312; Encrypt with all 6 modes</button>
+        <button class="btn" style="flex:1" name="action" value="reset">&#8634; Reset</button>
+      </div>
+
+      <hr class="hr">
+      <label class="lb">Byte # and bit (0-7) to flip — applies to whichever button below you click</label>
+      <div class="row"><input class="in" style="width:6rem" type="number" name="byte_idx" value="{{ byte_idx }}" min="0">
+      <input class="in" style="width:6rem" type="number" name="bit_idx" value="{{ bit_idx }}" min="0" max="7"></div>
+
+      <p class="note" style="margin-top:10px"><b>Scenario 1 — flip a bit in the CIPHERTEXT</b> (a real tampering/transmission-error scenario; byte # indexes into that mode's ciphertext hex below):</p>
+      <div class="col" style="margin-top:6px;gap:6px">
+        {% for m in modes %}
+        <button class="btn danger" name="action" value="flip:{{ m }}:ct">Flip bit in {{ mode_registry[m].label }} ciphertext</button>
+        {% endfor %}
+        <button class="btn danger" name="action" value="flip:gcm:tag">Flip bit in GCM auth tag</button>
+        <button class="btn danger" name="action" value="flip:gcm:iv">Flip bit in GCM nonce</button>
+      </div>
+      <hr class="hr">
+      <button class="btn run block" name="action" value="decrypt">&#9313; Decrypt &amp; Verify (all six)</button>
+
+      <hr class="hr">
+      <p class="note"><b>Scenario 2 — flip a bit in the ORIGINAL PLAINTEXT, before encrypting</b> (byte # indexes into the message text above, not any ciphertext). This re-encrypts a <i>different</i> message from scratch with all 6 modes and decrypts it immediately with no further tampering, to contrast with Scenario 1.</p>
+      <button class="btn block" name="action" value="flip_plaintext">&#9314; Re-encrypt with 1 bit flipped in the plaintext, then decrypt (all six)</button>
+    </form>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h3>Current ciphertexts (hex, editable — edit here then submit "Decrypt &amp; Verify")</h3>
+      <label class="lb">Key</label><input class="in mono" value="{{ key_hex }}" readonly>
+      {% for m in modes %}
+      <label class="lb">{{ mode_registry[m].label }}{% if mode_registry[m].needs_iv %} — IV/nonce{% endif %}</label>
+      {% if mode_registry[m].needs_iv %}
+      <input class="in mono" form="mainform" name="{{ m }}_iv_hex" value="{{ state[m].iv_hex }}" {{ 'readonly' if m != 'gcm' }}>
+      {% endif %}
+      <label class="lb">{{ mode_registry[m].label }} — ciphertext</label>
+      <input class="in mono" form="mainform" name="{{ m }}_ct_hex" value="{{ state[m].ct_hex }}">
+      {% if m == 'gcm' %}
+      <label class="lb">GCM — auth tag</label>
+      <input class="in mono" form="mainform" name="gcm_tag_hex" value="{{ state[m].tag_hex }}">
+      {% endif %}
+      {% endfor %}
+      <p class="note" style="margin-top:8px">You can also paste edited hex directly into any box above, then click "Decrypt &amp; Verify".</p>
+    </div>
+
+    {% if decrypt_result %}
+    <div class="dash-grid" style="grid-template-columns:repeat(3,1fr)">
+      {% for m in modes %}
+      {% set r = decrypt_result[m] %}
+      <div class="card">
+        <h3>AES-{{ mode_registry[m].label }}</h3>
+        {% if r.kind == "AUTH" %}
+          <div class="errbox" style="font-weight:800">&#10007; Authentication Failed – Tampering Detected</div>
+        {% elif r.kind == "PADDING" %}
+          <div class="errbox">&#10007; Padding error<br><span class="note">{{ r.error }}</span><br><span class="note">A FORMAT error only — NOT an integrity check. Most single-bit changes do NOT trigger it.</span></div>
+        {% elif r.kind == "LENGTH" or r.kind == "PARAM" %}
+          <div class="errbox">&#10007; {{ r.error }}</div>
+        {% elif r.kind == "OK" %}
+          <div class="okbox">&#10003; Decrypted, unchanged<br><span class="mono">{{ r.text }}</span></div>
+        {% elif r.kind == "SILENT_CHANGE" %}
+          <div class="warnbox">&#9888; Decrypted — NO warning raised, but content changed:<br><span class="mono">{{ r.text_html|safe }}</span></div>
+        {% else %}
+          <div class="errbox">&#10007; {{ r.error }}</div>
+        {% endif %}
+        {% if r.bits_changed is not none %}
+        <p class="note" style="margin-top:6px">vs. original: <b>{{ r.bits_changed }}</b> bit(s) / <b>{{ r.bytes_changed }}</b> byte(s) / <b>{{ r.blocks_changed }}</b> 16-byte block(s) different.</p>
+        {% elif r.ok %}
+        <p class="note" style="margin-top:6px">Output length changed ({{ r.out_len }} bytes vs. original) — cannot compare bit-for-bit directly.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="card">
+      <h3>Error-propagation chart — bits changed vs. original plaintext (real measurement)</h3>
+      <canvas class="chart" id="chartLab05" height="110"></canvas>
+      <p class="note" style="margin-top:8px">GCM shows no bar when tampered — it is <b>rejected outright</b>, not "less affected"; do not read "fewer bits changed" as "more secure" for the other 5 modes — ECB/CBC/CFB can locally garble an entire block (which may show as many changed bits) while OFB/CTR change only the exact bit flipped, yet OFB/CTR are <i>not</i> safer against tampering — they let an attacker flip precisely the bit they want, undetected.</p>
+    </div>
+    <script>
+    new Chart(document.getElementById('chartLab05'), {
+      type: 'bar',
+      data: {
+        labels: [{% for m in modes %}'AES-{{ mode_registry[m].label }}',{% endfor %}],
+        datasets: [{ label: 'Bits changed vs. original plaintext',
+          data: [{% for m in modes %}{{ decrypt_result[m].bits_changed if decrypt_result[m].bits_changed is not none else 0 }},{% endfor %}],
+          backgroundColor: [{% for m in modes %}{{ "'#F87171'" if decrypt_result[m].kind not in ['OK'] else "'#34D399'" }},{% endfor %}] }]
+      },
+      options: { plugins:{legend:{labels:{color:'#EAF1FB'}}}, scales:{ x:{ticks:{color:'#93A4C2'}}, y:{ticks:{color:'#93A4C2'}, beginAtZero:true } } }
+    });
+    </script>
+    {% endif %}
+
+    {% if plaintext_flip_result %}
+    <div class="card">
+      <h3>Scenario 2 result — 1 bit flipped in the PLAINTEXT, before encryption</h3>
+      <div class="warnbox">
+        The modified message differs from the <b>original</b> message by exactly
+        <b>{{ plaintext_flip_result.diff_vs_original_bits }}</b> bit (byte #{{ plaintext_flip_result.byte_idx }}, bit {{ plaintext_flip_result.bit_idx }}).
+        This is simply a <b>different legitimate plaintext</b> — not a transmission error — so there is
+        nothing to "propagate": every mode below encrypts and decrypts it with zero ambiguity.
+      </div>
+      <p class="mono" style="margin-top:8px">{{ plaintext_flip_result.modified_text }}</p>
+      <div class="dash-grid" style="grid-template-columns:repeat(3,1fr);margin-top:8px">
+        {% for m in modes %}
+        {% set r = plaintext_flip_result.results[m] %}
+        <div class="card">
+          <h4 style="margin:0 0 6px 0">AES-{{ mode_registry[m].label }}</h4>
+          {% if r.kind == "OK" %}<span class="badge ok">clean decrypt</span>{% else %}<span class="badge bad">{{ r.kind }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      <p class="note" style="margin-top:8px">Contrast this with Scenario 1: there, the SAME bit position being wrong — but in the <i>ciphertext</i>, after encryption — produces mode-dependent corruption (and GCM's outright rejection). Here, every mode is perfectly consistent, because nothing was tampered with after encryption.</p>
+    </div>
+    {% endif %}
+
+    <div class="card"><h3>Padding error &ne; integrity check</h3>
+      <div class="note">A CBC/ECB <b>padding error</b> is only a FORMAT error (the last byte, after decryption,
+      did not happen to be a valid PKCS#7 pad length) — most single-bit tampering does <b>not</b> trigger it,
+      so the absence of a padding error does not mean the data is authentic. CFB/OFB/CTR have no padding at
+      all, so they never raise this kind of error regardless of tampering. Only AES-GCM's Authentication Tag
+      is a real integrity/authenticity check.</div>
+    </div>
+
+    <div class="card"><h3>What this Lab does NOT conclude</h3>
+      <div class="note">A mode whose errors "propagate further" (ECB/CBC/CFB garbling a whole block) is
+      <b>not</b> therefore "more secure" than one whose errors stay local (OFB/CTR change exactly 1 bit).
+      None of the 5 non-authenticated modes detects tampering at all — the only axis that matters for
+      integrity is whether a mode includes real authentication (GCM), not how far a bit error spreads.</div>
+    </div>
+
+    <div class="card"><h3>Block Cipher Modes — summary table (theory, not this run's measurements)</h3>
+      <table class="tb">
+        <tr><th>Criterion</th>{% for m in modes %}<th>{{ mode_registry[m].label }}</th>{% endfor %}</tr>
+        <tr><td>Principle</td>{% for m in modes %}<td>{{ mode_registry[m].principle }}</td>{% endfor %}</tr>
+        <tr><td>Needs IV/nonce</td>{% for m in modes %}<td>{{ 'yes' if mode_registry[m].needs_iv else 'no' }}</td>{% endfor %}</tr>
+        <tr><td>Needs padding</td>{% for m in modes %}<td>{{ 'yes' if mode_registry[m].needs_pad else 'no' }}</td>{% endfor %}</tr>
+        <tr><td>Parallelizable</td>{% for m in modes %}<td>{{ mode_registry[m].parallel }}</td>{% endfor %}</tr>
+        <tr><td>Random access</td>{% for m in modes %}<td>{{ mode_registry[m].random_access }}</td>{% endfor %}</tr>
+        <tr><td>Error propagation</td>{% for m in modes %}<td>{{ mode_registry[m].error_propagation }}</td>{% endfor %}</tr>
+        <tr><td>Pattern hiding</td>{% for m in modes %}<td>{{ mode_registry[m].pattern_hiding }}</td>{% endfor %}</tr>
+        <tr><td>Confidentiality</td>{% for m in modes %}<td>{{ mode_registry[m].confidentiality }}</td>{% endfor %}</tr>
+        <tr><td>Integrity / Authentication</td>{% for m in modes %}<td>{{ mode_registry[m].integrity_auth }}</td>{% endfor %}</tr>
+        <tr><td>Pros</td>{% for m in modes %}<td>{{ mode_registry[m].pros }}</td>{% endfor %}</tr>
+        <tr><td>Cons</td>{% for m in modes %}<td>{{ mode_registry[m].cons }}</td>{% endfor %}</tr>
+        <tr><td>Safe use condition</td>{% for m in modes %}<td>{{ mode_registry[m].safe_use }}</td>{% endfor %}</tr>
+      </table>
+      <p class="note" style="margin-top:8px">This table states <b>theoretical/accepted properties</b> (e.g. per NIST SP 800-38A/D), not numbers measured on this machine — the cards and chart above are this run's real experimental results.</p>
+    </div>
+  </div>
+</div>
+{% endblock %}

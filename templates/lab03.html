@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}Lab 03 - Image Encryption{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Lab 03 &middot; Image Encryption &amp; Pattern Leakage</h1>
+  <span class="owner">Module 2 &middot; Nguyễn Công Thành</span>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Configuration</h3>
+    <form method="post" enctype="multipart/form-data">
+      <label class="lb">Image (BMP / PNG / JPG) — leave empty to use the built-in sample</label>
+      <input class="in" type="file" name="image_file" accept="image/*">
+      <p class="note">Use <span class="mono">original.bmp</span> here if your lecturer has provided it; otherwise a built-in sample image is used.</p>
+
+      <label class="lb">Mode A</label>
+      <select class="in" name="mode_a">{% for m in modes %}<option value="{{ m }}" {{ 'selected' if m==mode_a }}>AES-{{ mode_registry[m].label }}</option>{% endfor %}</select>
+      <label class="lb">Mode B</label>
+      <select class="in" name="mode_b">{% for m in modes %}<option value="{{ m }}" {{ 'selected' if m==mode_b }}>AES-{{ mode_registry[m].label }}</option>{% endfor %}</select>
+
+      <label class="lb">Key size</label>
+      <select class="in" name="key_size">
+        <option value="16" {{ 'selected' if key_size==16 }}>AES-128</option>
+        <option value="24" {{ 'selected' if key_size==24 }}>AES-192</option>
+        <option value="32" {{ 'selected' if key_size==32 }}>AES-256</option>
+      </select>
+      <label class="lb">Key (hex, leave empty for random)</label>
+      <input class="in mono" type="text" name="key_hex" value="{{ key_hex }}" placeholder="random each run if empty">
+      <label class="lb">IV / counter (hex, 16 bytes — used by CBC, CFB-128, OFB &amp; CTR, ignored by ECB)</label>
+      <input class="in mono" type="text" name="iv_hex" value="{{ iv_hex }}" placeholder="random each run if empty">
+
+      <div class="row" style="margin-top:14px;gap:10px">
+        <button class="btn run" style="flex:1" type="submit" name="run_mode" value="pair">&#9654; Run Demo (Mode A vs Mode B)</button>
+        <button class="btn danger" style="flex:1" type="submit" name="run_mode" value="all">&#9733; Compare All Modes (ECB/CBC/CFB-128/OFB/CTR)</button>
+      </div>
+      <p class="note" style="margin-top:8px">"Compare All Modes" runs all 5 modes on the exact same image, key and IV in one go — useful for a single, consistent comparison table/chart in the report.</p>
+    </form>
+  </div>
+
+  <div class="col">
+    {% if result %}
+    <div class="card">
+      <h3>Encryption comparison — {{ result.source_label }} ({{ result.width }}&times;{{ result.height }})</h3>
+      <div class="warnbox" style="margin-bottom:8px">
+        AES is applied only to the <b>normalized RGB pixel body</b> — {{ result.pixel_body_size }} raw bytes
+        obtained from <span class="mono">Image.convert("RGB").tobytes()</span> — <b>not</b> to the original
+        BMP/PNG/JPG file as a whole. The file's own header/metadata (dimensions, compression, color table, …)
+        is handled separately by Pillow; visualizing the encrypted pixel body as a picture here does
+        <b>not</b> mean the entire original file was encrypted byte-for-byte.
+      </div>
+      <p class="note">Key: <span class="mono">{{ result.key_hex }}</span> &middot; IV/counter: <span class="mono">{{ result.iv_hex }}</span></p>
+      <p class="note">Repeated 16-byte blocks in the ORIGINAL pixel data:
+        <b>{{ result.repeated_original.repeated_blocks }}</b> of {{ result.repeated_original.total_blocks }}
+      </p>
+      <div class="dash-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="imgbox"><img src="data:image/png;base64,{{ original_png_b64 }}"><div class="cap">Original</div></div>
+        <div class="imgbox"><img src="data:image/png;base64,{{ result.a.cipher_png_b64 }}"><div class="cap">AES-{{ result.a.mode_label }} ciphertext ({{ result.a.repeated_after }} repeats left)</div></div>
+        <div class="imgbox"><img src="data:image/png;base64,{{ result.b.cipher_png_b64 }}"><div class="cap">AES-{{ result.b.mode_label }} ciphertext ({{ result.b.repeated_after }} repeats left)</div></div>
+      </div>
+      <div class="dash-grid" style="grid-template-columns:repeat(3,1fr);margin-top:10px">
+        <div></div>
+        <div class="imgbox"><img src="data:image/png;base64,{{ result.a.decrypted_png_b64 }}"><div class="cap">Decrypted — SHA-256 {{ 'MATCH' if result.a.roundtrip_ok else 'MISMATCH' }}</div></div>
+        <div class="imgbox"><img src="data:image/png;base64,{{ result.b.decrypted_png_b64 }}"><div class="cap">Decrypted — SHA-256 {{ 'MATCH' if result.b.roundtrip_ok else 'MISMATCH' }}</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Measurements (computed from the real ciphertext)</h3>
+      <table class="tb">
+        <tr><th>Metric</th><th>AES-{{ result.a.mode_label }}</th><th>AES-{{ result.b.mode_label }}</th></tr>
+        <tr><td>Plaintext / ciphertext size</td><td>{{ result.a.plaintext_size }} / {{ result.a.ciphertext_size }} B</td><td>{{ result.b.plaintext_size }} / {{ result.b.ciphertext_size }} B</td></tr>
+        <tr><td>PKCS#7 padding added</td><td>{{ result.a.padding_added }} B</td><td>{{ result.b.padding_added }} B</td></tr>
+        <tr><td>Repeated blocks before &rarr; after</td><td>{{ result.a.repeated_before }} &rarr; {{ result.a.repeated_after }}</td><td>{{ result.b.repeated_before }} &rarr; {{ result.b.repeated_after }}</td></tr>
+        <tr><td>SHA-256 round-trip</td><td>{{ 'MATCH' if result.a.roundtrip_ok else 'MISMATCH' }}</td><td>{{ 'MATCH' if result.b.roundtrip_ok else 'MISMATCH' }}</td></tr>
+        <tr><td>Encrypt / decrypt time</td><td>{{ result.a.encrypt_time_ms }} / {{ result.a.decrypt_time_ms }} ms</td><td>{{ result.b.encrypt_time_ms }} / {{ result.b.decrypt_time_ms }} ms</td></tr>
+      </table>
+      <canvas class="chart" id="chartLab03" height="130"></canvas>
+    </div>
+    <script>
+    new Chart(document.getElementById('chartLab03'), {
+      type: 'bar',
+      data: { labels: ['AES-{{ result.a.mode_label }}', 'AES-{{ result.b.mode_label }}'],
+        datasets: [{ label: 'Repeated blocks remaining after encryption', data: [{{ result.a.repeated_after }}, {{ result.b.repeated_after }}], backgroundColor: ['#F87171','#34D399'] }] },
+      options: { plugins:{legend:{labels:{color:'#EAF1FB'}}}, scales:{ x:{ticks:{color:'#93A4C2'}}, y:{ticks:{color:'#93A4C2'}} } }
+    });
+    </script>
+    {% endif %}
+
+    {% if all_result %}
+    <div class="card">
+      <h3>Compare All Modes — {{ all_result.source_label }} ({{ all_result.width }}&times;{{ all_result.height }})</h3>
+      <div class="warnbox" style="margin-bottom:8px">
+        Same image, key and IV/counter used for all 5 modes below — only the <b>mode</b> differs, so the
+        comparison is fair. AES is applied only to the normalized RGB pixel body (not the whole file).
+      </div>
+      <p class="note">Key: <span class="mono">{{ all_result.key_hex }}</span> &middot; IV/counter: <span class="mono">{{ all_result.iv_hex }}</span> (ECB ignores it)</p>
+      <p class="note">Repeated 16-byte blocks in the ORIGINAL pixel data:
+        <b>{{ all_result.repeated_original.repeated_blocks }}</b> of {{ all_result.repeated_original.total_blocks }}
+      </p>
+      <div class="dash-grid" style="grid-template-columns:repeat(3,1fr)">
+        <div class="imgbox"><img src="data:image/png;base64,{{ original_png_b64 }}"><div class="cap">Original</div></div>
+        {% for r in all_result.runs %}
+        <div class="imgbox"><img src="data:image/png;base64,{{ r.cipher_png_b64 }}"><div class="cap">AES-{{ r.mode_label }} ciphertext ({{ r.repeated_after }} repeats left)</div></div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Full measurements — all 5 modes</h3>
+      <table class="tb">
+        <tr><th>Metric</th>{% for r in all_result.runs %}<th>AES-{{ r.mode_label }}</th>{% endfor %}</tr>
+        <tr><td>Needs IV</td>{% for r in all_result.runs %}<td>{{ 'yes' if mode_registry[r.mode].needs_iv else 'no' }}</td>{% endfor %}</tr>
+        <tr><td>Needs PKCS#7 padding</td>{% for r in all_result.runs %}<td>{{ 'yes' if r.padded else 'no' }}</td>{% endfor %}</tr>
+        <tr><td>Plaintext / ciphertext size</td>{% for r in all_result.runs %}<td>{{ r.plaintext_size }} / {{ r.ciphertext_size }} B</td>{% endfor %}</tr>
+        <tr><td>Padding added</td>{% for r in all_result.runs %}<td>{{ r.padding_added }} B</td>{% endfor %}</tr>
+        <tr><td>Repeated blocks before &rarr; after</td>{% for r in all_result.runs %}<td>{{ r.repeated_before }} &rarr; {{ r.repeated_after }}</td>{% endfor %}</tr>
+        <tr><td>SHA-256 round-trip</td>{% for r in all_result.runs %}<td>{{ 'MATCH' if r.roundtrip_ok else 'MISMATCH' }}</td>{% endfor %}</tr>
+        <tr><td>Encrypt time</td>{% for r in all_result.runs %}<td>{{ r.encrypt_time_ms }} ms</td>{% endfor %}</tr>
+        <tr><td>Decrypt time</td>{% for r in all_result.runs %}<td>{{ r.decrypt_time_ms }} ms</td>{% endfor %}</tr>
+      </table>
+      <canvas class="chart" id="chartLab03All" height="130"></canvas>
+    </div>
+    <script>
+    new Chart(document.getElementById('chartLab03All'), {
+      type: 'bar',
+      data: {
+        labels: [{% for r in all_result.runs %}'AES-{{ r.mode_label }}',{% endfor %}],
+        datasets: [
+          { label: 'Repeated blocks remaining', data: [{% for r in all_result.runs %}{{ r.repeated_after }},{% endfor %}], backgroundColor: '#F87171' },
+          { label: 'Encrypt time (ms)', data: [{% for r in all_result.runs %}{{ r.encrypt_time_ms }},{% endfor %}], backgroundColor: '#38BDF8' }
+        ]
+      },
+      options: { plugins:{legend:{labels:{color:'#EAF1FB'}}}, scales:{ x:{ticks:{color:'#93A4C2'}}, y:{ticks:{color:'#93A4C2'}} } }
+    });
+    </script>
+    {% endif %}
+
+    {% if result or all_result %}
+    <div class="dash-grid" style="grid-template-columns:1fr 1fr">
+      <div class="card"><h3>Why ECB leaks a pattern</h3>
+        <p class="note">ECB encrypts every 16-byte block independently: C<sub>i</sub> = E<sub>K</sub>(P<sub>i</sub>). With a fixed key, equal plaintext blocks always produce equal ciphertext blocks, so large flat-colour regions of an image keep their outline. Using a bigger key (AES-192/256) does not fix this — the leak comes from the <i>mode</i>, not from AES itself.</p>
+      </div>
+      <div class="card"><h3>What this does NOT prove</h3>
+        <p class="note">None of ECB, CBC, CFB-128, OFB or CTR authenticates the data — a changed ciphertext still "decrypts" to something without any warning (see Lab 05). This Lab is about confidentiality / pattern leakage only.</p>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h3>Processing-flow diagram — how the 5 modes differ</h3>
+      <p class="note">Two consecutive plaintext blocks P1, P2 encrypted under the same key K. "⊕" = XOR. Arrows show which value feeds into the next step — this is the structural difference that explains every result above.</p>
+      <div class="flowdiag">
+        <div class="flowrow">
+          <div class="flowlabel">ECB</div>
+          <div class="flowsteps">
+            <span class="fbox">P1</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">C1</span>
+            <span class="fgap"></span>
+            <span class="fbox">P2</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">C2</span>
+            <span class="fnote">no link between blocks</span>
+          </div>
+        </div>
+        <div class="flowrow">
+          <div class="flowlabel">CBC</div>
+          <div class="flowsteps">
+            <span class="fbox">IV</span><span class="fop">&oplus;</span><span class="fbox">P1</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">C1</span>
+            <span class="farrow feed">&darr; feeds into next block</span>
+            <span class="fbox out">C1</span><span class="fop">&oplus;</span><span class="fbox">P2</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">C2</span>
+            <span class="fnote">feedback = previous CIPHERTEXT, applied BEFORE E<sub>K</sub></span>
+          </div>
+        </div>
+        <div class="flowrow">
+          <div class="flowlabel">CFB-128</div>
+          <div class="flowsteps">
+            <span class="fbox">IV</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="fop">&oplus;</span><span class="fbox">P1</span><span class="farrow">&rarr;</span><span class="fbox out">C1</span>
+            <span class="farrow feed">&darr; C1 feeds into next block's E<sub>K</sub> input</span>
+            <span class="fbox out">C1</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="fop">&oplus;</span><span class="fbox">P2</span><span class="farrow">&rarr;</span><span class="fbox out">C2</span>
+            <span class="fnote">feedback = previous CIPHERTEXT, applied AFTER E<sub>K</sub> (stream-like, no padding)</span>
+          </div>
+        </div>
+        <div class="flowrow">
+          <div class="flowlabel">OFB</div>
+          <div class="flowsteps">
+            <span class="fbox">IV</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">O1</span><span class="fop">&oplus;</span><span class="fbox">P1</span><span class="farrow">&rarr;</span><span class="fbox out">C1</span>
+            <span class="farrow feed">&darr; O1 (NOT C1) feeds into next E<sub>K</sub></span>
+            <span class="fbox out">O1</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">O2</span><span class="fop">&oplus;</span><span class="fbox">P2</span><span class="farrow">&rarr;</span><span class="fbox out">C2</span>
+            <span class="fnote">feedback = E<sub>K</sub>'s OWN OUTPUT, independent of plaintext/ciphertext — keystream precomputable, but reusing IV leaks everything</span>
+          </div>
+        </div>
+        <div class="flowrow">
+          <div class="flowlabel">CTR</div>
+          <div class="flowsteps">
+            <span class="fbox">Nonce&#124;&#124;Ctr0</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">O1</span><span class="fop">&oplus;</span><span class="fbox">P1</span><span class="farrow">&rarr;</span><span class="fbox out">C1</span>
+            <span class="fgap"></span>
+            <span class="fbox">Nonce&#124;&#124;Ctr1</span><span class="farrow">&rarr;</span><span class="fop">E<sub>K</sub></span><span class="farrow">&rarr;</span><span class="fbox out">O2</span><span class="fop">&oplus;</span><span class="fbox">P2</span><span class="farrow">&rarr;</span><span class="fbox out">C2</span>
+            <span class="fnote">counter increments independently per block — fully parallel, random access, no chaining at all</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

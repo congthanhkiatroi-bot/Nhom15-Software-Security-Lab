@@ -1,0 +1,23 @@
+# Core web framework
+Flask==3.1.1
+
+# Cryptography (AES, GCM, ...) - a verified library, we never implement AES ourselves
+pycryptodome==3.21.0
+
+# Password hashing: Argon2id (modern, recommended) and SHA-512 crypt (classic /etc/shadow style)
+argon2-cffi==23.1.0
+passlib==1.7.4
+
+# Image handling for the BMP experiments
+# Pillow 10.4.0 fails to compile on Python 3.14 (verified by the group on
+# Ubuntu/WSL2 + Python 3.14) - pinned to a range the group has verified
+# works there (all 35+ test cases passed with Pillow 13.0.0 from this range).
+Pillow>=12.0,<13.0
+
+# Automated tests
+# Likewise ranged (instead of pinned) for Python 3.14 compatibility, verified
+# working by the group with pytest 9.1.1 from this range.
+pytest>=9.0,<10.0
+
+# Optional: reads the .env file (app still works without it)
+python-dotenv==1.0.1

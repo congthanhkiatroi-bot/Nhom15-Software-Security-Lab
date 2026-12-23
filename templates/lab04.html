@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Lab 04 - Keystream Reuse (CTR & OFB){% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Lab 04 &middot; Keystream Reuse (CTR &amp; OFB)</h1>
+  <span class="owner">Module 2 &middot; Nguyễn Công Thành</span>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Configuration</h3>
+    <form method="post">
+      <label class="lb">Message 1</label>
+      <textarea class="in mono" name="p1" rows="2">{{ p1 }}</textarea>
+      <label class="lb">Message 2</label>
+      <textarea class="in mono" name="p2" rows="2">{{ p2 }}</textarea>
+      <label class="lb">Cipher mode to test</label>
+      <select class="in" name="cipher_mode">
+        {% for m in cipher_modes %}<option value="{{ m }}" {{ 'selected' if m==cipher_mode }}>AES-{{ m|upper }}</option>{% endfor %}
+      </select>
+      <label class="lb" style="margin-top:10px"><input type="checkbox" name="reuse_nonce" {{ 'checked' if reuse_nonce }}> Reuse the same (key, nonce/IV) pair for both messages</label>
+      <button class="btn run block" style="margin-top:14px" type="submit">&#9654; Run Demo</button>
+    </form>
+    <p class="note" style="margin-top:10px">A fresh random key is generated every run. Untick the box to use a fresh nonce/IV per message — the correct way to use either mode. Both CTR and OFB are pure "XOR with a keystream" constructions, so the same attack applies to both when the keystream-generating value is reused.</p>
+
+    <div class="card" style="margin-top:14px;background:transparent;border:none;padding:0">
+      <h3 style="margin-top:0">IV vs nonce+counter — not the same requirement</h3>
+      <table class="tb">
+        <tr><th>Mode</th><th>What feeds the keystream</th><th>Required property</th></tr>
+        <tr><td>CBC / CFB-128</td><td>IV (chained through ciphertext)</td><td>Random &amp; <b>unpredictable</b> per encryption. Reuse alone is less catastrophic than in OFB/CTR (the chaining still mixes in ciphertext), but a predictable IV can enable chosen-plaintext attacks — still never reuse it on purpose.</td></tr>
+        <tr><td>OFB</td><td>IV, through a feedback chain of E<sub>K</sub> outputs <i>independent of the data</i></td><td><b>Unique</b> — strictly never reused with the same key. Reuse ⇒ identical keystream ⇒ full C1⊕C2 = P1⊕P2 leak (demonstrated below).</td></tr>
+        <tr><td>CTR</td><td>nonce&#124;&#124;counter (counter increments per block, no feedback)</td><td>The pair (nonce, counter) must be <b>unique</b> per block under a given key. In practice: a fresh/unique nonce per message, then let the counter increment. Reuse ⇒ same leak as OFB.</td></tr>
+      </table>
+      <p class="note" style="margin-top:8px">Do not equate the three: CBC/CFB ask for <i>unpredictability</i> (defending against an active attacker who might otherwise predict/choose inputs), while OFB/CTR ask for strict <i>uniqueness</i> of the keystream-generating value (any repeat is a direct confidentiality break, no prediction needed).</p>
+    </div>
+  </div>
+
+  <div class="col">
+    {% if result %}
+    <div class="card">
+      <h3>Real AES-{{ result.cipher_mode_label }} output</h3>
+      <table class="tb">
+        <tr><th>&nbsp;</th><th>Value</th></tr>
+        <tr><td>Key</td><td class="hexdump" style="max-height:50px">{{ result.key_hex }}</td></tr>
+        <tr><td>{{ 'Nonce' if result.cipher_mode=='ctr' else 'IV' }} (message 1)</td><td class="hexdump" style="max-height:50px">{{ result.nonce1_hex }}</td></tr>
+        <tr><td>{{ 'Nonce' if result.cipher_mode=='ctr' else 'IV' }} (message 2)</td><td class="hexdump" style="max-height:50px">{{ result.nonce2_hex }}</td></tr>
+        <tr><td>C1 = AES-{{ result.cipher_mode_label }}(P1)</td><td class="hexdump">{{ result.c1_hex }}</td></tr>
+        <tr><td>C2 = AES-{{ result.cipher_mode_label }}(P2)</td><td class="hexdump">{{ result.c2_hex }}</td></tr>
+      </table>
+      <p class="note" style="margin-top:8px">
+        Nonces {% if result.reused %}<span class="badge bad">REUSED</span>{% else %}<span class="badge ok">DISTINCT</span>{% endif %}
+        for this run.
+      </p>
+    </div>
+
+    {% if not result.same_length %}
+    <div class="warnbox">Message 1 and message 2 have different lengths — the comparison below only covers
+      the first {{ result.overlap_len }} overlapping byte(s); real ciphertext beyond that point still leaks
+      keystream XOR plaintext, just not shown in this simplified view.</div>
+    {% endif %}
+    <div class="card">
+      <h3>The attack: C1 XOR C2 vs P1 XOR P2 (first {{ result.overlap_len }} bytes)</h3>
+      <table class="tb">
+        <tr><td>C1 XOR C2 (attacker only needs the two ciphertexts)</td></tr>
+      </table>
+      <p class="hexdump">{{ result.xor_ciphertexts_hex }}</p>
+      <table class="tb"><tr><td>P1 XOR P2 (ground truth, attacker does not normally have this)</td></tr></table>
+      <p class="hexdump">{{ result.xor_plaintexts_hex }}</p>
+      <p class="note" style="margin-top:8px">
+        These two values are
+        {% if result.recovered_matches %}<span class="badge bad">IDENTICAL</span> — the keystream cancelled out. With the nonce reused, an attacker who only sees C1 and C2 already knows P1 XOR P2 without ever learning the key.{% else %}<span class="badge ok">DIFFERENT</span> — with distinct nonces the two keystreams are unrelated, so C1 XOR C2 reveals nothing about P1 XOR P2.{% endif %}
+      </p>
+    </div>
+
+    {% if result.reused %}
+    <div class="card">
+      <h3>Going further: known-plaintext recovery of P2</h3>
+      <p class="note">
+        This is a <b>known-plaintext attack</b>, not "crib dragging" (crib dragging is the technique used
+        when only a <i>guessed fragment</i> of plaintext is slid across unknown positions — here the attacker
+        is assumed to know P1 <i>in full</i>, e.g. a predictable message format, so no sliding is needed).
+        Knowing P1 lets the attacker compute the keystream directly: <span class="mono">keystream = C1 XOR P1</span>.
+        Because C2 was produced with the <i>same</i> keystream (nonce reused), P2 follows immediately, with no
+        knowledge of the key at all: <span class="mono">P2 = C2 XOR keystream = C1 XOR C2 XOR P1</span>.
+      </p>
+      <p class="hexdump">{{ result.recovered_p2 }}</p>
+      <p class="note">Matches the real P2 typed above: {% if result.recovered_p2_matches %}<span class="badge bad">YES</span>{% else %}<span class="badge ok">no (length mismatch)</span>{% endif %}</p>
+      <div class="warnbox">
+        <b>Length limit:</b> this method only recovers keystream bytes at positions where P1 actually has data —
+        it reconstructed exactly <b>{{ result.recoverable_len }}</b> byte(s) here. Message 2 is
+        <b>{{ result.p2_len }}</b> byte(s) long in total, so
+        {% if result.recoverable_len < result.p2_len %}
+          the remaining <b>{{ result.p2_len - result.recoverable_len }}</b> byte(s) of P2 (beyond P1's length)
+          <b>cannot</b> be recovered this way — there is no known-plaintext keystream available at those
+          positions from P1 alone.
+        {% else %}
+          P1 is at least as long as P2, so this method can in principle cover all of P2's bytes (still only
+          the byte positions actually computed above).
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card"><h3>Correct nonce/IV management</h3>
+      <div class="note">
+        Both CTR and OFB are only safe if (key, nonce/IV) is <b>never</b> reused for two different messages
+        under the same key. Practical fixes: a monotonically increasing counter stored with the key, a
+        random 96-bit nonce with a 32-bit block counter (as in AES-GCM/CTR), or simply generating a fresh
+        random key per session. Never derive the nonce/IV from data the attacker can replay or predict.
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

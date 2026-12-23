@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Dashboard</h1>
+  <span class="owner">Password Security &middot; Cryptographic Vulnerabilities &middot; Secure Software Implementation</span>
+</div>
+
+<div class="card">
+  <h3>About this project</h3>
+  <p class="note">
+    Six hands-on labs across three modules. Every number on these pages is computed by the program
+    while it runs &mdash; cracking times, Hamming distances, SHA-256 digests, Authentication Tags.
+    Nothing is a pre-written example. Use <b>Run Demo</b> to execute an experiment, <b>Reset</b> to
+    clear a Lab's working state, and <b>Export</b> (on the History page) to save results for the report.
+  </p>
+</div>
+
+<div class="dash-grid">
+  {% for num, title, owner, desc, endpoint in labs %}
+  <a class="dash-card" href="{{ url_for(endpoint) }}">
+    <span class="num">Lab {{ num }}</span>
+    <h4>{{ title }}</h4>
+    <p>{{ desc }}</p>
+    <span class="owner">{{ owner }}</span>
+  </a>
+  {% endfor %}
+</div>
+
+<div class="card" style="margin-top:18px">
+  <h3>Recent experiments (all labs)</h3>
+  {% if recent %}
+  <table class="tb">
+    <tr><th>#</th><th>Lab</th><th>Title</th><th>Time (UTC)</th></tr>
+    {% for r in recent %}
+    <tr><td>{{ r.id }}</td><td>{{ r.lab }}</td><td>{{ r.title }}</td><td class="mono">{{ r.created_at }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="note" style="margin-top:8px"><a href="{{ url_for('history') }}">See full history &amp; export &rarr;</a></p>
+  {% else %}
+  <p class="note">No experiments run yet. Open a Lab from the sidebar and click <b>Run Demo</b>.</p>
+  {% endif %}
+</div>
+{% endblock %}

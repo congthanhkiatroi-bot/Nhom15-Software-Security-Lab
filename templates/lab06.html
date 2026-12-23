@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Lab 06 - Secure Data Storage{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <h1>Lab 06 &middot; Secure Data Storage Application</h1>
+  <span class="owner">Module 3 &middot; Lê Quang Thắng</span>
+</div>
+
+{% if dek_is_ephemeral %}
+<div class="warnbox">
+  {% if dek_error %}
+    <span class="mono">DATA_ENCRYPTION_KEY</span> in <span class="mono">.env</span> is invalid — {{ dek_error }}
+    A random key was generated for this run only instead of crashing the app.
+  {% else %}
+    No <span class="mono">DATA_ENCRYPTION_KEY</span> set in <span class="mono">.env</span> — a random key was generated for this run only.
+  {% endif %}
+  Stored "secure" notes will become unreadable after a restart. Generate your own key with
+  <span class="mono">python3 -c "import os; print(os.urandom(32).hex())"</span> and set it as
+  <span class="mono">DATA_ENCRYPTION_KEY</span> in <span class="mono">.env</span> (64 hex characters = 32 bytes, for AES-256)
+  for anything you need to keep across restarts.
+</div>
+{% endif %}
+
+<div class="grid2">
+  <div class="card">
+    <h3>Configuration</h3>
+    <p class="note">
+      This is a fully simulated, localhost-only account store for learning purposes — it is not a real
+      authentication system. <b>Use fake/made-up data only</b>: do not type a real password you use
+      elsewhere, and do not type real personal information into the "note" field (it is stored, in both
+      the insecure and secure versions, purely to demonstrate encryption behavior — not to protect
+      anything sensitive).
+    </p>
+    <form method="post">
+      <label class="lb">Username (fake)</label><input class="in" name="username" value="{{ username }}" placeholder="e.g. test_user_01">
+      <label class="lb">Password (fake — not a password you use elsewhere)</label><input class="in mono" name="password" value="{{ password }}">
+      <label class="lb">Secret note (fake data — what this account stores)</label><textarea class="in mono" name="note" rows="2">{{ note }}</textarea>
+      <div class="row" style="margin-top:12px">
+        <button class="btn run" name="action" value="register">&#9312; Register (both versions)</button>
+        <button class="btn run" name="action" value="login">&#9313; Login &amp; view note</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn danger" name="action" value="tamper">Tamper stored ciphertext (both)</button>
+        <button class="btn danger" name="action" value="reset">Reset all accounts</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="col">
+    <div class="dash-grid" style="grid-template-columns:1fr 1fr">
+      <div class="card">
+        <h3>&#10007; Insecure design</h3>
+        <p class="note">Password: plain SHA-256 (no salt). Note: AES-ECB, fixed hardcoded key, no authentication.</p>
+        {% if login_insecure_result %}
+          {% if login_insecure_result.ok %}
+            <div class="okbox">Logged in.<br>Note: <span class="mono">{{ login_insecure_result.note }}</span></div>
+          {% else %}
+            <div class="errbox">{{ login_insecure_result.error }}</div>
+          {% endif %}
+        {% endif %}
+      </div>
+      <div class="card">
+        <h3>&#10003; Secure design</h3>
+        <p class="note">Password: Argon2id (random salt, slow). Note: AES-GCM, key from <span class="mono">.env</span>, authenticated.</p>
+        {% if login_secure_result %}
+          {% if login_secure_result.ok %}
+            <div class="okbox">Logged in.<br>Note: <span class="mono">{{ login_secure_result.note }}</span></div>
+          {% else %}
+            <div class="errbox" style="font-weight:700">{{ login_secure_result.error }}</div>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>What the "tamper" test shows</h3>
+      <div class="note">After registering and tampering, log in again: the <b>insecure</b> version usually
+        still returns a (garbled or wrong) note with no warning — or occasionally a coincidental padding error,
+        which is not a real integrity check. The <b>secure</b> version always replies
+        <span class="mono">Authentication Failed - Tampering Detected</span> and never returns the note.</div>
+    </div>
+
+    <div class="card">
+      <h3>Stored accounts (both versions, from SQLite)</h3>
+      <table class="tb">
+        <tr><th>Version</th><th>Username</th><th>Password hash (truncated)</th><th>Ciphertext (truncated)</th><th>Tag</th></tr>
+        {% for a in accounts %}
+        <tr>
+          <td>{% if a.version=='secure' %}<span class="badge ok">secure</span>{% else %}<span class="badge bad">insecure</span>{% endif %}</td>
+          <td>{{ a.username }}</td>
+          <td class="mono">{{ a.password_hash[:28] }}&hellip;</td>
+          <td class="mono">{{ a.note_ciphertext[:28] }}&hellip;</td>
+          <td class="mono">{{ a.note_tag[:16] if a.note_tag else '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="note">No accounts yet — click Register.</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+
+    <div class="card"><h3>Design rules this Lab follows</h3>
+      <div class="note">No plaintext password is ever stored (both versions store a hash). The real
+      secret key (<span class="mono">DATA_ENCRYPTION_KEY</span>) comes from <span class="mono">.env</span>,
+      never hardcoded. The <span class="mono">_INSECURE_DEMO_KEY</span> in
+      <span class="mono">modules/lab06_secure_storage.py</span> is the one deliberate exception — it exists
+      <i>only</i> to demonstrate the bad pattern side-by-side and is never used by the secure path.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
